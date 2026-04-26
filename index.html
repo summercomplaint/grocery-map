@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>National Grocery Chains in NYC</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    }
+
+    #map { width: 100%; height: 100%; }
+
+    /* ── Legend ──────────────────────────────────────────────────────────── */
+    #legend {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      z-index: 1000;
+      background: rgba(255,255,255,0.92);
+      backdrop-filter: blur(4px);
+      border-radius: 8px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.18);
+      padding: 8px 10px;
+      min-width: 150px;
+    }
+
+    .legend-item {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 3px 0;
+      cursor: pointer;
+      user-select: none;
+    }
+    .legend-item:hover { opacity: 0.75; }
+    .legend-item.hidden { opacity: 0.35; }
+
+    .legend-dot {
+      flex-shrink: 0;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      box-shadow: 0 0 0 1.5px rgba(0,0,0,0.12);
+    }
+
+    .legend-name {
+      font-size: 12px;
+      color: #222;
+      white-space: nowrap;
+    }
+
+    /* ── Popup ───────────────────────────────────────────────────────────── */
+    .store-popup {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      min-width: 130px;
+    }
+    .store-popup .popup-chain {
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      margin-bottom: 2px;
+    }
+    .store-popup .popup-name {
+      font-size: 13px;
+      font-weight: 600;
+      color: #111;
+    }
+    .store-popup .popup-addr {
+      font-size: 11px;
+      color: #777;
+      margin-top: 2px;
+      line-height: 1.4;
+    }
+
+    /* ── Error banner ────────────────────────────────────────────────────── */
+    #error-banner {
+      display: none;
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      background: #b71c1c;
+      color: #fff;
+      padding: 10px 20px;
+      font-size: 13px;
+      z-index: 9999;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+
+<div id="error-banner">
+  Could not load <code>data/stores.js</code>. Run <code>python fetch_stores.py</code> first.
+</div>
+
+<div id="map"></div>
+<div id="legend"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+  const map = L.map("map", { zoomControl: true }).setView([40.693, -73.966], 11);
+
+  L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", {
+    attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors © <a href="https://carto.com/">CARTO</a>',
+    subdomains: "abcd",
+    maxZoom: 19,
+  }).addTo(map);
+
+  // ── Zoom-scaled dot size ────────────────────────────────────────────────────
+  // At zoom 10 → 5px radius, zoom 13 → 8px, zoom 16 → 13px (roughly doubles per 3 levels)
+  function dotSize(zoom) {
+    return Math.max(4, Math.round(2.5 * Math.pow(1.35, zoom - 10)));
+  }
+
+  function makeIcon(color, zoom) {
+    const s = dotSize(zoom);
+    return L.divIcon({
+      className: "",
+      html: `<div style="
+        width:${s}px;height:${s}px;border-radius:50%;
+        background:${color};
+        box-shadow:0 1px 3px rgba(0,0,0,0.4);
+        margin:-${s/2}px 0 0 -${s/2}px;
+      "></div>`,
+      iconSize: [0, 0],
+      iconAnchor: [0, 0],
+      popupAnchor: [0, -s / 2],
+    });
+  }
+
+  function init(data) {
+    const { chains, stores } = data;
+
+    // markers[chain] = array of L.Marker
+    const markersByChain = {};
+    const layers = {};
+    const visible = {};
+
+    for (const name of Object.keys(chains)) {
+      markersByChain[name] = [];
+      layers[name] = L.layerGroup().addTo(map);
+      visible[name] = true;
+    }
+
+    // Build markers at current zoom
+    function buildMarkers() {
+      const zoom = map.getZoom();
+      for (const [name, info] of Object.entries(chains)) {
+        layers[name].clearLayers();
+        markersByChain[name] = [];
+        for (const store of stores) {
+          if (store.chain !== name) continue;
+          const marker = L.marker([store.lat, store.lon], {
+            icon: makeIcon(info.color, zoom),
+          });
+          marker.bindPopup(`
+            <div class="store-popup">
+              <div class="popup-chain" style="color:${info.color}">${escHtml(store.chain)}</div>
+              <div class="popup-name">${escHtml(store.name)}</div>
+              ${store.address ? `<div class="popup-addr">${escHtml(store.address)}</div>` : ""}
+            </div>
+          `, { maxWidth: 220 });
+          markersByChain[name].push(marker);
+          if (visible[name]) layers[name].addLayer(marker);
+        }
+      }
+    }
+
+    buildMarkers();
+
+    // Rebuild icons on zoom (keep open popups closed — they reopen naturally)
+    map.on("zoomend", buildMarkers);
+
+    // ── Legend ────────────────────────────────────────────────────────────────
+    const legend = document.getElementById("legend");
+    const sorted = Object.entries(chains).sort(([a], [b]) => a.localeCompare(b));
+
+    for (const [name, info] of sorted) {
+      const item = document.createElement("div");
+      item.className = "legend-item";
+      item.dataset.chain = name;
+      item.innerHTML = `
+        <div class="legend-dot" style="background:${info.color}"></div>
+        <span class="legend-name">${escHtml(name)}</span>
+      `;
+      item.addEventListener("click", () => {
+        visible[name] = !visible[name];
+        item.classList.toggle("hidden", !visible[name]);
+        if (visible[name]) {
+          markersByChain[name].forEach(m => layers[name].addLayer(m));
+        } else {
+          layers[name].clearLayers();
+        }
+      });
+      legend.appendChild(item);
+    }
+  }
+
+  function escHtml(s) {
+    return String(s)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
+  const script = document.createElement("script");
+  script.src = "data/stores.js";
+  script.onload = () => window.STORE_DATA ? init(window.STORE_DATA) : showError();
+  script.onerror = showError;
+  document.head.appendChild(script);
+
+  function showError() {
+    document.getElementById("error-banner").style.display = "block";
+  }
+</script>
+</body>
+</html>
